@@ -142,6 +142,10 @@ with the launcher playing a 1080p30 video wallpaper (~196% vs ~202% of one core,
 whose idle baseline is already high). Drawing the same kind of sky live inside the window had
 every frame janky (32 ms, 22 ms of GPU) and slowed the remote down.
 
+## Night warmth
+
+If the quick settings sidebar from [firetv-quick-settings](https://github.com/VladislavEkimtcov/firetv-quick-settings) is installed, the app follows its Warmth slider: it multiplies its own colors on the GPU (blacks stay black). Without the sidebar, or with warmth off, nothing changes and nothing extra is drawn.
+
 ## Build from source
 
 Plain Java and the bare Android SDK tools: no Gradle.
