@@ -136,7 +136,9 @@ public final class Main extends Activity {
         File[] media = getExternalMediaDirs();
         mediaDir = media != null && media.length > 0 ? media[0] : null;
         setContentView(build());
-        Warm.follow(root); // night warmth from the quick settings sidebar; no-op until it sets one
+        // Night warmth from the quick settings sidebar; no-op until it sets one. The backdrop is a
+        // SurfaceView that warms itself in its shader; a filtered layer above it would hide it.
+        Warm.followChildren(root, backdrop);
         loadPlaces();
         data = Api.cached(getCacheDir(), places.key(), places.list.size());
         if (data != null) lastFetchMs = data[0].fetched * 1000;

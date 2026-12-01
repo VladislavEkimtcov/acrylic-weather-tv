@@ -1,5 +1,6 @@
 package io.github.vladislavekimtcov.acrylicweather;
 
+import android.database.ContentObserver;
 import android.content.Context;
 import android.content.res.AssetFileDescriptor;
 import android.graphics.SurfaceTexture;
@@ -100,6 +101,23 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
         update();
     }
 
+    /** Night warmth from the quick settings sidebar: per-channel multipliers, 1, 1, 1 = off. */
+    private volatile float[] gain = {1f, 1f, 1f};
+    private ContentObserver warmth;
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        warmth = Warm.watch(getContext(), permille -> gain = Warm.gains(permille));
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        if (warmth != null) Warm.unwatch(getContext(), warmth);
+        warmth = null;
+        super.onDetachedFromWindow();
+    }
+
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
         hasSurface = true;
@@ -183,6 +201,7 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             + "uniform float uSeed;\n"
             + "uniform float uDimA;\n"
             + "uniform float uDimB;\n"
+            + "uniform vec3 uGain;\n"
             + "varying vec2 vA;\n"
             + "varying vec2 vB;\n"
             // Interleaved gradient noise (Jimenez 2014): cheap, no sin(), stable in precision.
@@ -194,6 +213,8 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             + "void main() {\n"
             + "  vec3 c = dimmed(texture2D(uA, vA).rgb, uDimA);\n"
             + "  if (uMix > 0.0) c = mix(c, dimmed(texture2D(uB, vB).rgb, uDimB), uMix);\n"
+            // Night warmth, before the dither so the dither still hides banding in the warmed sky.
+            + "  c *= uGain;\n"
             // Triangular dither of +-1 LSB: hides 8-bit banding in the smooth sky.
             + "  vec2 p = gl_FragCoord.xy + vec2(uSeed, uSeed * 1.618);\n"
             + "  float n = ign(p) + ign(p + vec2(47.0, 13.0)) - 1.0;\n"
@@ -394,7 +415,7 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
         private EGLDisplay dpy = EGL14.EGL_NO_DISPLAY;
         private EGLContext ctx = EGL14.EGL_NO_CONTEXT;
         private EGLSurface win = EGL14.EGL_NO_SURFACE;
-        private int program, aPos, uA, uB, uMix, uSeed, uDimA, uDimB, uMatA, uMatB;
+        private int program, aPos, uA, uB, uMix, uSeed, uDimA, uDimB, uMatA, uMatB, uGain;
         private long lastStepMs;
         private Overlay.Gl overlayGl;
         private FloatBuffer quad;
@@ -566,6 +587,8 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             GLES20.glUniform1f(uDimA, cur.dim);
             GLES20.glUniform1f(uDimB, b.dim);
             GLES20.glUniform1f(uSeed, (frame++ % 64) * 7f);
+            float[] g = gain;
+            GLES20.glUniform3f(uGain, g[0], g[1], g[2]);
             quad.position(0);
             GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad);
             GLES20.glEnableVertexAttribArray(aPos);
@@ -575,6 +598,9 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             float outMix = b == cur ? 0f : mix;
             boolean over = overlayGl != null && (cur.overlay != null || (b != cur && b.overlay != null));
             if (over) {
+                overlayGl.gainR = g[0];
+                overlayGl.gainG = g[1];
+                overlayGl.gainB = g[2];
                 GLES20.glEnable(GLES20.GL_BLEND);
                 GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
                 long now = SystemClock.uptimeMillis();
@@ -635,6 +661,7 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             uDimB = GLES20.glGetUniformLocation(program, "uDimB");
             uMatA = GLES20.glGetUniformLocation(program, "uMatA");
             uMatB = GLES20.glGetUniformLocation(program, "uMatB");
+            uGain = GLES20.glGetUniformLocation(program, "uGain");
             float[] v = {-1, -1, 1, -1, -1, 1, 1, 1};
             quad = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
             quad.put(v).position(0);

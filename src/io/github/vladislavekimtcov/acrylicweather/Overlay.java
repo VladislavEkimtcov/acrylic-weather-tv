@@ -32,6 +32,9 @@ final class Overlay {
 
     /** GL objects shared by every overlay of one renderer. */
     static final class Gl {
+        /** Night warmth multipliers, set by the renderer each frame (1, 1, 1 = off). */
+        float gainR = 1f, gainG = 1f, gainB = 1f;
+        final int uGain;
         final int program, aPos, uScreen, uOrigin, uAxisU, uAxisV, uMode, uTex, uLit, uShade, uAlpha, uFlip,
             uPhase, uSouth;
         final int[] clouds = new int[4];
@@ -40,6 +43,7 @@ final class Overlay {
         private Gl(int program) {
             this.program = program;
             aPos = GLES20.glGetAttribLocation(program, "aPos");
+            uGain = GLES20.glGetUniformLocation(program, "uGain");
             uScreen = GLES20.glGetUniformLocation(program, "uScreen");
             uOrigin = GLES20.glGetUniformLocation(program, "uOrigin");
             uAxisU = GLES20.glGetUniformLocation(program, "uAxisU");
@@ -154,6 +158,7 @@ final class Overlay {
 
         GLES20.glUseProgram(gl.program);
         GLES20.glUniform2f(gl.uScreen, w, h);
+        GLES20.glUniform3f(gl.uGain, gl.gainR, gl.gainG, gl.gainB);
         gl.unit.position(0);
         GLES20.glVertexAttribPointer(gl.aPos, 2, GLES20.GL_FLOAT, false, 0, gl.unit);
         GLES20.glEnableVertexAttribArray(gl.aPos);
@@ -309,6 +314,7 @@ final class Overlay {
             + "#else\n"
             + "precision mediump float;\n"
             + "#endif\n"
+            + "uniform vec3 uGain;\n"
             + "uniform float uMode;\n"
             + "uniform sampler2D uTex;\n"
             + "uniform vec3 uLit;\n"
@@ -323,7 +329,7 @@ final class Overlay {
             + "  vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);\n"
             + "  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);\n"
             + "}\n"
-            + "void main() {\n"
+            + "void body() {\n"
             + "  if (uMode < 0.5) {\n"
             + "    vec4 t = texture2D(uTex, vec2(uFlip > 0.5 ? 1.0 - vUv.x : vUv.x, vUv.y));\n"
             + "    float lit = t.a > 0.004 ? t.r / t.a : 0.0;\n"
@@ -358,6 +364,11 @@ final class Overlay {
             + "    float i = clamp(core + head, 0.0, 1.0) * uAlpha;\n"
             + "    gl_FragColor = vec4(vec3(0.92, 0.96, 1.0) * i, i);\n"
             + "  }\n"
+            + "}\n"
+            // Night warmth: a multiply of the (premultiplied) color, so the alpha is untouched.
+            + "void main() {\n"
+            + "  body();\n"
+            + "  gl_FragColor.rgb *= uGain;\n"
             + "}\n";
 
     private static int program(String vs, String fs) {
