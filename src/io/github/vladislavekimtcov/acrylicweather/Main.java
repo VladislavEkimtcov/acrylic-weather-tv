@@ -460,9 +460,6 @@ public final class Main extends Activity {
         city = Ui.text(this, 30, Ui.WHITE, Ui.light);
         region = Ui.text(this, 16, Ui.MUTED, Ui.light);
         localTime = Ui.text(this, 16, Ui.MUTED, Ui.light);
-        trackBare(city, Ui.WHITE);
-        trackBare(region, Ui.MUTED);
-        trackBare(localTime, Ui.MUTED);
         top.addView(city);
         // Name, region and clock share one baseline (LinearLayout aligns baselines by default).
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -477,7 +474,6 @@ public final class Main extends Activity {
         heroIcon = new IconView(this, icons);
         now.addView(heroIcon, new LinearLayout.LayoutParams(Ui.dp(118), Ui.dp(118)));
         temp = Ui.text(this, 104, Ui.WHITE, Ui.thin);
-        trackBare(temp, Ui.WHITE);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
         tlp.leftMargin = Ui.dp(10);
         now.addView(temp, tlp);
@@ -494,9 +490,6 @@ public final class Main extends Activity {
         cond = Ui.text(this, 28, Ui.WHITE, Ui.light);
         feels = Ui.text(this, 16, Ui.MUTED, Ui.regular);
         hilo = Ui.text(this, 16, Ui.MUTED, Ui.regular);
-        trackBare(cond, Ui.WHITE);
-        trackBare(feels, Ui.MUTED);
-        trackBare(hilo, Ui.MUTED);
         words.addView(cond);
         words.addView(feels, lp(-2, -2, 0, 8));
         words.addView(hilo, lp(-2, -2, 0, 4));
@@ -511,8 +504,6 @@ public final class Main extends Activity {
             m.setOrientation(LinearLayout.VERTICAL);
             metricLabel[i] = Ui.text(this, 12, Ui.FAINT, Ui.regular);
             metricValue[i] = Ui.text(this, 17, Ui.WHITE, Ui.light);
-            trackBare(metricLabel[i], Ui.FAINT);
-            trackBare(metricValue[i], Ui.WHITE);
             m.addView(metricLabel[i]);
             m.addView(metricValue[i], lp(-2, -2, 0, 4));
             metrics.addView(m, new LinearLayout.LayoutParams(0, -2, 1));
@@ -860,10 +851,6 @@ public final class Main extends Activity {
         for (BareText b : bareTexts) {
             SkyLight.Stats s = measureView(b.view, fw, fh);
             if (s != null) b.apply(s);
-        }
-        if (units != null) {
-            SkyLight.Stats us = measureView(units, fw, fh);
-            if (us != null) units.adapt(us);
         }
     }
 
