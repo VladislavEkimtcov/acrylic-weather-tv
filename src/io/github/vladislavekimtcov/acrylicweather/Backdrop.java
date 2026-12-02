@@ -57,6 +57,9 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
 
         /** The scene could not be played; whatever was showing stays. */
         void onFailed(String scene, String why);
+
+        /** Coarse pre-warmth luminance grid (top-to-bottom) of the active sky. */
+        void onLight(float[] grid);
     }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -170,6 +173,12 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
         Log.w(TAG, name + ": " + why);
         ui.post(() -> {
             if (listener != null && name.equals(scene)) listener.onFailed(name, why);
+        });
+    }
+
+    private void light(float[] grid) {
+        ui.post(() -> {
+            if (listener != null) listener.onLight(grid);
         });
     }
 
@@ -420,11 +429,20 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
         private Overlay.Gl overlayGl;
         private FloatBuffer quad;
 
+        private static final long PROBE_MS = 500;
+
         /** Showing, and fading in over it (or null). */
         private Channel cur, next;
         private long fadeStart;
         private boolean curShown;
         private int frame;
+        private int probeFbo, probeTex;
+        private ByteBuffer probeBuf;
+        private final float[] probeLuma = new float[SkyLight.GRID_W * SkyLight.GRID_H];
+        private final float[] lastSentLuma = new float[SkyLight.GRID_W * SkyLight.GRID_H];
+        private boolean hasSentLuma, probePending;
+        private int probeWait;
+        private long lastProbeMs;
 
         Renderer(Surface target, int w, int h) {
             super("sky-gl");
@@ -527,6 +545,7 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             c.overlay = Overlay.forScene(name, south, testShots);
             c.dim = dimFor(name, dark);
             c.start();
+            lastProbeMs = 0;
             if (cur == null) {
                 cur = c;
                 curShown = false;
@@ -552,6 +571,7 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
                 if (!next.hasFrame) {
                     next.hasFrame = true;
                     fadeStart = SystemClock.uptimeMillis();
+                    lastProbeMs = 0;
                     shown(next.name);
                 }
                 draw = true;
@@ -564,6 +584,11 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             }
             if (!draw || cur == null || !cur.hasFrame) return;
 
+            if (probePending) {
+                if (probeWait > 0) probeWait--;
+                else readProbe();
+            }
+
             // Dimming follows dusk at the TV over a couple of seconds, not in one jump.
             long t = SystemClock.uptimeMillis();
             float k = lastStepMs == 0 ? 1f : Math.min(1f, (t - lastStepMs) / 1500f);
@@ -572,43 +597,22 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             cur.dim += (dimFor(cur.name, night) - cur.dim) * k;
             if (next != null) next.dim += (dimFor(next.name, night) - next.dim) * k;
 
-            GLES20.glViewport(0, 0, w, h);
-            GLES20.glUseProgram(program);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cur.tex);
-            GLES20.glUniform1i(uA, 0);
-            GLES20.glUniformMatrix4fv(uMatA, 1, false, cur.matrix, 0);
             Channel b = next != null && next.hasFrame ? next : cur;
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, b.tex);
-            GLES20.glUniform1i(uB, 1);
-            GLES20.glUniformMatrix4fv(uMatB, 1, false, b.matrix, 0);
-            GLES20.glUniform1f(uMix, b == cur ? 0f : mix);
-            GLES20.glUniform1f(uDimA, cur.dim);
-            GLES20.glUniform1f(uDimB, b.dim);
-            GLES20.glUniform1f(uSeed, (frame++ % 64) * 7f);
-            float[] g = gain;
-            GLES20.glUniform3f(uGain, g[0], g[1], g[2]);
-            quad.position(0);
-            GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad);
-            GLES20.glEnableVertexAttribArray(aPos);
-            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
-
-            // Live layer over the video, faded with it: moon, shooting star, clouds.
             float outMix = b == cur ? 0f : mix;
-            boolean over = overlayGl != null && (cur.overlay != null || (b != cur && b.overlay != null));
-            if (over) {
-                overlayGl.gainR = g[0];
-                overlayGl.gainG = g[1];
-                overlayGl.gainB = g[2];
-                GLES20.glEnable(GLES20.GL_BLEND);
-                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
-                long now = SystemClock.uptimeMillis();
-                if (cur.overlay != null) cur.overlay.draw(overlayGl, w, h, 1f - outMix, cur.dim, now);
-                if (b != cur && b.overlay != null) b.overlay.draw(overlayGl, w, h, outMix, b.dim, now);
-                GLES20.glDisable(GLES20.GL_BLEND);
-            }
+            float[] g = gain;
+            drawPass(w, h, b, outMix, g[0], g[1], g[2], (frame++ % 64) * 7f, false, t);
             EGL14.eglSwapBuffers(dpy, win);
+
+            // Sample pre-warmth luminance periodically (or on scene switches) into a tiny offscreen FBO,
+            // then read it two frames later so glReadPixels never stalls the main render pass.
+            if (probeFbo != 0 && !probePending && (!curShown || lastProbeMs == 0 || t - lastProbeMs >= PROBE_MS)) {
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, probeFbo);
+                drawPass(SkyLight.GRID_W, SkyLight.GRID_H, b, outMix, 1f, 1f, 1f, 0f, true, t);
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+                probePending = true;
+                probeWait = 2;
+                lastProbeMs = t;
+            }
 
             if (!curShown) {
                 curShown = true;
@@ -619,8 +623,79 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
                 Channel old = cur;
                 cur = next;
                 next = null;
+                lastProbeMs = 0;
                 old.stop();
                 old.release();
+            }
+        }
+
+        private void drawPass(int vw, int vh, Channel b, float outMix, float gr, float gg, float gb,
+                              float seed, boolean probe, long nowMs) {
+            GLES20.glViewport(0, 0, vw, vh);
+            GLES20.glUseProgram(program);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, cur.tex);
+            GLES20.glUniform1i(uA, 0);
+            GLES20.glUniformMatrix4fv(uMatA, 1, false, cur.matrix, 0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, b.tex);
+            GLES20.glUniform1i(uB, 1);
+            GLES20.glUniformMatrix4fv(uMatB, 1, false, b.matrix, 0);
+            GLES20.glUniform1f(uMix, outMix);
+            GLES20.glUniform1f(uDimA, cur.dim);
+            GLES20.glUniform1f(uDimB, b.dim);
+            GLES20.glUniform1f(uSeed, seed);
+            GLES20.glUniform3f(uGain, gr, gg, gb);
+            quad.position(0);
+            GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, quad);
+            GLES20.glEnableVertexAttribArray(aPos);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+
+            // Live layer over the video, faded with it: moon, shooting star, clouds.
+            boolean over = overlayGl != null && (cur.overlay != null || (b != cur && b.overlay != null));
+            if (over) {
+                overlayGl.gainR = gr;
+                overlayGl.gainG = gg;
+                overlayGl.gainB = gb;
+                GLES20.glEnable(GLES20.GL_BLEND);
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA);
+                if (probe) {
+                    if (cur.overlay != null) cur.overlay.drawProbe(overlayGl, 1f - outMix, cur.dim);
+                    if (b != cur && b.overlay != null) b.overlay.drawProbe(overlayGl, outMix, b.dim);
+                } else {
+                    if (cur.overlay != null) cur.overlay.draw(overlayGl, vw, vh, 1f - outMix, cur.dim, nowMs);
+                    if (b != cur && b.overlay != null) b.overlay.draw(overlayGl, vw, vh, outMix, b.dim, nowMs);
+                }
+                GLES20.glDisable(GLES20.GL_BLEND);
+            }
+        }
+
+        private void readProbe() {
+            probePending = false;
+            if (probeFbo == 0 || probeBuf == null) return;
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, probeFbo);
+            probeBuf.rewind();
+            GLES20.glReadPixels(0, 0, SkyLight.GRID_W, SkyLight.GRID_H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, probeBuf);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            probeBuf.rewind();
+            float maxDelta = 0f;
+            for (int row = 0; row < SkyLight.GRID_H; row++) {
+                int dstRow = (SkyLight.GRID_H - 1 - row) * SkyLight.GRID_W;
+                for (int col = 0; col < SkyLight.GRID_W; col++) {
+                    int r = probeBuf.get() & 0xFF;
+                    int g = probeBuf.get() & 0xFF;
+                    int bl = probeBuf.get() & 0xFF;
+                    probeBuf.get();
+                    float l = (0.2126f * r + 0.7152f * g + 0.0722f * bl) / 255f;
+                    int idx = dstRow + col;
+                    probeLuma[idx] = l;
+                    maxDelta = Math.max(maxDelta, Math.abs(l - lastSentLuma[idx]));
+                }
+            }
+            if (!hasSentLuma || maxDelta >= 0.03f) {
+                System.arraycopy(probeLuma, 0, lastSentLuma, 0, probeLuma.length);
+                hasSentLuma = true;
+                light(probeLuma.clone());
             }
         }
 
@@ -666,7 +741,44 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
             quad = ByteBuffer.allocateDirect(v.length * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
             quad.put(v).position(0);
             overlayGl = Overlay.Gl.create(); // null: skies play without the live layer
+            setupProbe();
             return true;
+        }
+
+        private void setupProbe() {
+            int[] ids = new int[1];
+            GLES20.glGenTextures(1, ids, 0);
+            probeTex = ids[0];
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, probeTex);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, SkyLight.GRID_W, SkyLight.GRID_H, 0,
+                    GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+            GLES20.glGenFramebuffers(1, ids, 0);
+            probeFbo = ids[0];
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, probeFbo);
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                    GLES20.GL_TEXTURE_2D, probeTex, 0);
+            if (GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER) != GLES20.GL_FRAMEBUFFER_COMPLETE) {
+                releaseProbe();
+            } else {
+                probeBuf = ByteBuffer.allocateDirect(SkyLight.GRID_W * SkyLight.GRID_H * 4).order(ByteOrder.nativeOrder());
+            }
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        }
+
+        private void releaseProbe() {
+            if (probeFbo != 0) {
+                GLES20.glDeleteFramebuffers(1, new int[] {probeFbo}, 0);
+                probeFbo = 0;
+            }
+            if (probeTex != 0) {
+                GLES20.glDeleteTextures(1, new int[] {probeTex}, 0);
+                probeTex = 0;
+            }
+            probeBuf = null;
         }
 
         private boolean fail(String what) {
@@ -710,6 +822,7 @@ final class Backdrop extends SurfaceView implements SurfaceHolder.Callback {
         }
 
         private void teardown() {
+            releaseProbe();
             if (overlayGl != null) {
                 overlayGl.release();
                 overlayGl = null;

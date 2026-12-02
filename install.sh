@@ -8,7 +8,7 @@ PKG=io.github.vladislavekimtcov.acrylicweather
 adb_() { adb ${ADB_SERIAL:+-s "$ADB_SERIAL"} "$@"; }
 if [[ ${1:-} == --build ]]; then ./build.sh; shift; fi
 [[ -f build/acrylic-weather.apk ]] || { echo "no build/acrylic-weather.apk: run ./build.sh (or ./install.sh --build)" >&2; exit 1; }
-adb_ install -r build/acrylic-weather.apk
+adb_ install --no-incremental -r build/acrylic-weather.apk
 if [[ -n ${1:-} ]]; then
   adb_ shell mkdir -p "/sdcard/Android/media/$PKG"
   adb_ push "$1" "/sdcard/Android/media/$PKG/places.conf"

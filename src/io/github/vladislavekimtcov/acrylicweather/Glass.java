@@ -24,12 +24,20 @@ abstract class Glass extends View {
     private boolean current;
     private float reveal = 0.5f;
     private float focusAmount;
+    private float skyLuma;
     protected float scaleOnFocus = 1.06f;
 
     Glass(Context c) {
         super(c);
         setFocusable(true);
         edge.setStyle(Paint.Style.STROKE);
+    }
+
+    void setSkyLuma(float luma) {
+        if (Math.abs(luma - skyLuma) >= 0.02f) {
+            skyLuma = luma;
+            invalidate();
+        }
     }
 
     void setCurrent(boolean on) {
@@ -64,9 +72,17 @@ abstract class Glass extends View {
             postInvalidateOnAnimation();
         }
         fill.setShader(null);
-        fill.setColor(f ? 0x52FFFFFF : current ? 0x38FFFFFF : 0x33000000);
+        fill.setColor(SkyLight.glassFill(skyLuma, f, current));
         c.drawRect(box, fill);
         if (f) {
+            int outer = SkyLight.focusedOuterHairline(skyLuma);
+            if ((outer >>> 24) > 0) {
+                edge.setShader(null);
+                edge.setStrokeWidth(Ui.px(1));
+                edge.setColor(outer);
+                float o = Ui.px(0.5f);
+                c.drawRect(o, o, w - o, h - o, edge);
+            }
             // Reveal: a bright spot on the border that settles at the top centre.
             float cx = w * reveal;
             edge.setShader(new RadialGradient(cx, 0, Math.max(w, h) * 1.1f,
@@ -78,7 +94,7 @@ abstract class Glass extends View {
         } else {
             edge.setShader(null);
             edge.setStrokeWidth(Ui.px(1));
-            edge.setColor(current ? 0x59FFFFFF : 0x1FFFFFFF);
+            edge.setColor(SkyLight.glassBorder(skyLuma, current));
             float i = Ui.px(0.5f);
             c.drawRect(i, i, w - i, h - i, edge);
         }

@@ -25,6 +25,10 @@ final class Section extends LinearLayout {
         }
     }
 
+    boolean isCulled() {
+        return culled;
+    }
+
     @Override
     protected void dispatchDraw(Canvas c) {
         if (!culled) super.dispatchDraw(c);

@@ -153,8 +153,21 @@ final class Overlay {
             nextShot = nowMs + delay();
             lastMs = nowMs;
         }
-        float dt = Math.min(0.2f, Math.max(0f, (nowMs - lastMs) / 1000f));
-        lastMs = nowMs;
+        drawLayers(gl, alpha, dim, true, nowMs);
+    }
+
+    /** Renders the current moon and clouds into a small luminance probe without moving them. */
+    void drawProbe(Gl gl, float alpha, float dim) {
+        if (w <= 0 || h <= 0) return;
+        drawLayers(gl, alpha, dim, false, lastMs);
+    }
+
+    private void drawLayers(Gl gl, float alpha, float dim, boolean advance, long nowMs) {
+        float dt = 0f;
+        if (advance) {
+            dt = Math.min(0.2f, Math.max(0f, (nowMs - lastMs) / 1000f));
+            lastMs = nowMs;
+        }
 
         GLES20.glUseProgram(gl.program);
         GLES20.glUniform2f(gl.uScreen, w, h);
@@ -173,7 +186,7 @@ final class Overlay {
             quad(gl, mx - s, my - s, 2 * s, 0, 0, 2 * s);
         }
 
-        if (shooting) {
+        if (advance && shooting) {
             if (shotStart < 0 && nowMs >= nextShot) startShot(nowMs);
             if (shotStart >= 0) {
                 float p = (nowMs - shotStart) / sDur;
@@ -199,8 +212,10 @@ final class Overlay {
         GLES20.glUniform3f(gl.uShade, shade[0] * dim, shade[1] * dim, shade[2] * dim);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2);
         for (int i = 0; i < cx.length; i++) {
-            cx[i] += cv[i] * dt;
-            if (cx[i] > w) spawn(i, false);
+            if (advance) {
+                cx[i] += cv[i] * dt;
+                if (cx[i] > w) spawn(i, false);
+            }
             float ch = cw[i] * 0.5f;
             // Off screen: moved, not drawn.
             if (cx[i] + cw[i] <= 0 || cx[i] >= w || cy[i] + ch <= 0 || cy[i] >= h) continue;

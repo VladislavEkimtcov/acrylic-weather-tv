@@ -61,6 +61,25 @@ public final class HostTests {
         eq("metric", back.settings.get("units"), "settings kept");
         eq(Integer.valueOf(2), Integer.valueOf(back.indexOf(new Places.Place("x", "y", 1.2346, -4.5))), "indexOf by coordinates");
 
+        // SkyLight: dark skies preserve baseline fills; bright skies shift to smoked dark glass.
+        eq(Integer.valueOf(0x52FFFFFF), Integer.valueOf(SkyLight.glassFill(0.20f, true, false)), "dark focused fill");
+        eq(Integer.valueOf(0x38FFFFFF), Integer.valueOf(SkyLight.glassFill(0.20f, false, true)), "dark current fill");
+        eq(Integer.valueOf(0x33000000), Integer.valueOf(SkyLight.glassFill(0.20f, false, false)), "dark unfocused fill");
+        int brightFocused = SkyLight.glassFill(0.95f, true, false);
+        eq(Boolean.TRUE, Boolean.valueOf((brightFocused >>> 24) >= 0xA0 && SkyLight.luma(brightFocused | 0xFF000000) < 0.15f), "bright focused is dark smoked");
+        int brightUnfocused = SkyLight.glassFill(0.95f, false, false);
+        eq(Boolean.TRUE, Boolean.valueOf((brightUnfocused >>> 24) >= 0x80 && SkyLight.luma(brightUnfocused | 0xFF000000) < 0.10f), "bright unfocused is deeper smoked");
+        eq(Boolean.TRUE, Boolean.valueOf((SkyLight.focusedOuterHairline(0.95f) >>> 24) > 0), "bright focused outer hairline");
+        eq(Integer.valueOf(0), Integer.valueOf(SkyLight.focusedOuterHairline(0.30f)), "dark focused has no outer hairline");
+
+        SkyLight light = new SkyLight();
+        light.setGradient(0xFF26346E, 0xFFF8E0A0);
+        SkyLight.Stats topStats = light.measure(0.3f, 0.05f, 0.9f, 0.25f);
+        SkyLight.Stats botStats = light.measure(0.5f, 0.78f, 0.75f, 0.96f);
+        eq(Integer.valueOf(SkyLight.TEXT_LIGHT), Integer.valueOf(SkyLight.bareTextMode(topStats)), "dusk top text stays white");
+        eq(Integer.valueOf(SkyLight.TEXT_DARK), Integer.valueOf(SkyLight.bareTextMode(botStats)), "dusk bottom text switches to dark ink");
+        eq(Integer.valueOf(SkyLight.TEXT_SHADOW), Integer.valueOf(SkyLight.bareTextMode(new SkyLight.Stats(0.35f, 0.42f, 0.55f, 0.95f))), "hotspot text adds shadow");
+
         System.out.println(failures == 0 ? "all host tests passed" : failures + " failed");
         System.exit(failures == 0 ? 0 : 1);
     }

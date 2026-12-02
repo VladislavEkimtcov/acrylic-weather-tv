@@ -96,6 +96,10 @@ public final class Main extends Activity {
     private final DayTile[] days = new DayTile[DAYS];
     private HourlyChart chart;
     private final DetailTile[] details = new DetailTile[6];
+    private final SkyLight skyLight = new SkyLight();
+    private final List<Glass> glassTiles = new ArrayList<>();
+    private final List<BareText> bareTexts = new ArrayList<>();
+    private final android.graphics.Rect lightRect = new android.graphics.Rect();
     private int shownDeg = Integer.MIN_VALUE;
     private ValueAnimator tempAnim;
 
@@ -276,6 +280,15 @@ public final class Main extends Activity {
                 veil.animate().cancel();
                 veil.setVisibility(View.VISIBLE);
                 veil.setAlpha(1f); // the still gradient stays
+                int[] c = veilColors(failed);
+                skyLight.setGradient(c[0], c[1]);
+                adaptToSky();
+            }
+
+            @Override
+            public void onLight(float[] grid) {
+                skyLight.setGrid(grid);
+                adaptToSky();
             }
         });
         root.addView(backdrop, new FrameLayout.LayoutParams(-1, -1));
@@ -309,11 +322,14 @@ public final class Main extends Activity {
             for (Section sec : sections) {
                 sec.setCulled(sec.getBottom() < top - margin || sec.getTop() > bottom + margin);
             }
+            adaptToSky();
         });
 
         hero(sections[0]);
         Section dailyBox = sections[1], hourlyBox = sections[2], detailsBox = sections[3];
-        dailyBox.addView(sectionLabel("Daily"), lp(-1, -2, 0, 24));
+        TextView dailyTitle = sectionLabel("Daily");
+        trackBare(dailyTitle, Ui.MUTED);
+        dailyBox.addView(dailyTitle, lp(-1, -2, 0, 24));
         LinearLayout strip = new LinearLayout(this);
         strip.setClipChildren(false);
         for (int i = 0; i < DAYS; i++) {
@@ -321,8 +337,9 @@ public final class Main extends Activity {
             days[i] = new DayTile(this, icons);
             days[i].setId(View.generateViewId());
             days[i].setOnFocusChangeListener((v, has) -> {
-                if (has) selectDay(k, true);
+                if (has) selectDay(k, k != dayIndex);
             });
+            glassTiles.add(days[i]);
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, Ui.dp(140), 1);
             if (i < DAYS - 1) p.rightMargin = Ui.dp(6);
             strip.addView(days[i], p);
@@ -330,17 +347,23 @@ public final class Main extends Activity {
         dailyBox.addView(strip, lp(-1, -2, 0, 10));
 
         hourlyTitle = sectionLabel("Hourly");
+        trackBare(hourlyTitle, Ui.MUTED);
         hourlyBox.addView(hourlyTitle, lp(-1, -2, 0, 26));
         chart = new HourlyChart(this, icons);
         chart.setId(View.generateViewId());
         chart.setListener(this::hourReadout);
+        glassTiles.add(chart);
         hourlyBox.addView(chart, lp(-1, Ui.dp(172), 0, 10));
+        for (DayTile d : days) d.setNextFocusDownId(chart.getId());
+        chart.setNextFocusUpId(days[0].getId());
 
         detailsTitle = sectionLabel("Day details");
+        trackBare(detailsTitle, Ui.MUTED);
         detailsBox.addView(detailsTitle, lp(-1, -2, 0, 26));
         summary = Ui.text(this, 16, Ui.MUTED, Ui.light);
         summary.setSingleLine(false);
         summary.setLineSpacing(0, 1.25f);
+        trackBare(summary, Ui.MUTED);
         detailsBox.addView(summary, lp(-1, -2, 0, 8));
         int[] kinds = {DetailTile.SUN, DetailTile.MOON, DetailTile.WIND, DetailTile.RAIN, DetailTile.UV, DetailTile.AIR};
         for (int r = 0; r < 2; r++) {
@@ -349,6 +372,7 @@ public final class Main extends Activity {
             for (int i = 0; i < 3; i++) {
                 int k = r * 3 + i;
                 details[k] = new DetailTile(this, kinds[k]);
+                glassTiles.add(details[k]);
                 LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, Ui.dp(108), 1);
                 if (i < 2) p.rightMargin = Ui.dp(8);
                 line.addView(details[k], p);
@@ -358,6 +382,7 @@ public final class Main extends Activity {
         TextView credit = Ui.text(this, 11, Ui.FAINT, Ui.regular);
         credit.setText("Weather data by Open-Meteo.com (CC BY 4.0). No location is ever read: places come from places.conf.");
         credit.setSingleLine(false);
+        trackBare(credit, Ui.FAINT);
         detailsBox.addView(credit, lp(-1, -2, 0, 20));
 
         menu = new Flyout(this);
@@ -435,6 +460,9 @@ public final class Main extends Activity {
         city = Ui.text(this, 30, Ui.WHITE, Ui.light);
         region = Ui.text(this, 16, Ui.MUTED, Ui.light);
         localTime = Ui.text(this, 16, Ui.MUTED, Ui.light);
+        trackBare(city, Ui.WHITE);
+        trackBare(region, Ui.MUTED);
+        trackBare(localTime, Ui.MUTED);
         top.addView(city);
         // Name, region and clock share one baseline (LinearLayout aligns baselines by default).
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -449,6 +477,7 @@ public final class Main extends Activity {
         heroIcon = new IconView(this, icons);
         now.addView(heroIcon, new LinearLayout.LayoutParams(Ui.dp(118), Ui.dp(118)));
         temp = Ui.text(this, 104, Ui.WHITE, Ui.thin);
+        trackBare(temp, Ui.WHITE);
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-2, -2);
         tlp.leftMargin = Ui.dp(10);
         now.addView(temp, tlp);
@@ -465,6 +494,9 @@ public final class Main extends Activity {
         cond = Ui.text(this, 28, Ui.WHITE, Ui.light);
         feels = Ui.text(this, 16, Ui.MUTED, Ui.regular);
         hilo = Ui.text(this, 16, Ui.MUTED, Ui.regular);
+        trackBare(cond, Ui.WHITE);
+        trackBare(feels, Ui.MUTED);
+        trackBare(hilo, Ui.MUTED);
         words.addView(cond);
         words.addView(feels, lp(-2, -2, 0, 8));
         words.addView(hilo, lp(-2, -2, 0, 4));
@@ -479,6 +511,8 @@ public final class Main extends Activity {
             m.setOrientation(LinearLayout.VERTICAL);
             metricLabel[i] = Ui.text(this, 12, Ui.FAINT, Ui.regular);
             metricValue[i] = Ui.text(this, 17, Ui.WHITE, Ui.light);
+            trackBare(metricLabel[i], Ui.FAINT);
+            trackBare(metricValue[i], Ui.WHITE);
             m.addView(metricLabel[i]);
             m.addView(metricValue[i], lp(-2, -2, 0, 4));
             metrics.addView(m, new LinearLayout.LayoutParams(0, -2, 1));
@@ -586,6 +620,8 @@ public final class Main extends Activity {
             metricValue[5].setText(b);
         }
 
+        int maxDay = Math.max(0, Math.min(DAYS - 1, f.dTime.length - 1 - today));
+        if (dayIndex > maxDay) dayIndex = maxDay;
         for (int k = 0; k < DAYS; k++) {
             int di = today + k;
             if (di >= f.dTime.length) {
@@ -649,6 +685,8 @@ public final class Main extends Activity {
         dayIndex = k;
         for (int i = 0; i < DAYS; i++) days[i].setCurrent(i == k);
         for (PlaceRow r : rows) r.setNextFocusRightId(days[k].getId());
+        chart.setNextFocusUpId(days[k].getId());
+        units.setNextFocusDownId(days[k].getId());
         if (f == null) return;
         int today = f.today();
         int di = Math.min(f.dTime.length - 1, today + k);
@@ -800,6 +838,73 @@ public final class Main extends Activity {
 
     private void setVeil(int[] c) {
         veil.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, c));
+        if (c.length >= 2) {
+            skyLight.setGradient(c[0], c[1]);
+            adaptToSky();
+        }
+    }
+
+    private void trackBare(TextView v, int baseColor) {
+        bareTexts.add(new BareText(v, baseColor));
+    }
+
+    private void adaptToSky() {
+        if (!skyLight.isReady()) return;
+        int rw = root.getWidth(), rh = root.getHeight();
+        if (rw <= 0 || rh <= 0) return;
+        float fw = rw, fh = rh;
+        for (Glass g : glassTiles) {
+            SkyLight.Stats s = measureView(g, fw, fh);
+            if (s != null) g.setSkyLuma(s.effective);
+        }
+        for (BareText b : bareTexts) {
+            SkyLight.Stats s = measureView(b.view, fw, fh);
+            if (s != null) b.apply(s);
+        }
+        if (units != null) {
+            SkyLight.Stats us = measureView(units, fw, fh);
+            if (us != null) units.adapt(us);
+        }
+    }
+
+    private SkyLight.Stats measureView(View v, float rw, float rh) {
+        if (v.getVisibility() != View.VISIBLE || v.getWidth() <= 0 || v.getHeight() <= 0) return null;
+        for (android.view.ViewParent p = v.getParent(); p instanceof View && p != page; p = p.getParent()) {
+            if (p instanceof Section && ((Section) p).isCulled()) return null;
+        }
+        v.getDrawingRect(lightRect);
+        root.offsetDescendantRectToMyCoords(v, lightRect);
+        return skyLight.measure(lightRect.left / rw, lightRect.top / rh, lightRect.right / rw, lightRect.bottom / rh);
+    }
+
+    private static final class BareText {
+        final TextView view;
+        final int baseColor;
+        int lastMode = -1;
+        int lastShadowAlpha = -1;
+
+        BareText(TextView view, int baseColor) {
+            this.view = view;
+            this.baseColor = baseColor;
+        }
+
+        void apply(SkyLight.Stats s) {
+            int mode = SkyLight.bareTextMode(s);
+            int sa = mode == SkyLight.TEXT_SHADOW ? Math.round(SkyLight.bareTextShadowAlpha(s) * 255f) : 0;
+            if (mode == lastMode && Math.abs(sa - lastShadowAlpha) < 16) return;
+            lastMode = mode;
+            lastShadowAlpha = sa;
+            if (mode == SkyLight.TEXT_DARK) {
+                view.setTextColor(SkyLight.darkInkFor(baseColor));
+                view.setShadowLayer(0f, 0f, 0f, 0);
+            } else if (mode == SkyLight.TEXT_SHADOW) {
+                view.setTextColor(baseColor);
+                view.setShadowLayer(Ui.px(5), 0f, Ui.px(1), (sa << 24) | 0x060A14);
+            } else {
+                view.setTextColor(baseColor);
+                view.setShadowLayer(0f, 0f, 0f, 0);
+            }
+        }
     }
 
     // ---- editing the places ------------------------------------------------------------------
@@ -1057,6 +1162,10 @@ public final class Main extends Activity {
 
     /** "°F | °C", Windows 10 style: the active unit bright, the other dim. OK switches. */
     final class UnitToggle extends TextView implements Scroller.Top {
+        private float skyLuma;
+        private int lastMode = -1, lastShadow = -1, lastBgColor = 0;
+        private ShapeDrawable focusFill;
+
         UnitToggle(Context c) {
             super(c);
             setId(View.generateViewId());
@@ -1068,12 +1177,30 @@ public final class Main extends Activity {
             render();
         }
 
+        void adapt(SkyLight.Stats s) {
+            skyLuma = s.effective;
+            if (isFocused()) updateFocusBackground();
+            int mode = isFocused() ? SkyLight.TEXT_LIGHT : SkyLight.bareTextMode(s);
+            int sa = mode == SkyLight.TEXT_SHADOW ? Math.round(SkyLight.bareTextShadowAlpha(s) * 255f) : 0;
+            if (mode != lastMode || Math.abs(sa - lastShadow) >= 16) {
+                lastMode = mode;
+                lastShadow = sa;
+                render();
+                setShadowLayer(mode == SkyLight.TEXT_SHADOW ? Ui.px(5) : 0f, 0f,
+                        mode == SkyLight.TEXT_SHADOW ? Ui.px(1) : 0f,
+                        mode == SkyLight.TEXT_SHADOW ? (sa << 24) | 0x060A14 : 0);
+            }
+        }
+
         void render() {
             String f = "°F", c = "°C";
             SpannableStringBuilder b = new SpannableStringBuilder(f + "  |  " + c);
-            int on = Ui.WHITE, off = 0x80FFFFFF;
+            boolean dark = lastMode == SkyLight.TEXT_DARK && !isFocused();
+            int on = dark ? 0xEB101620 : Ui.WHITE;
+            int off = dark ? 0x8F101620 : 0x80FFFFFF;
+            int pipe = dark ? 0x5C101620 : 0x59FFFFFF;
             b.setSpan(new ForegroundColorSpan(Units.imperial ? on : off), 0, f.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            b.setSpan(new ForegroundColorSpan(0x59FFFFFF), f.length(), f.length() + 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            b.setSpan(new ForegroundColorSpan(pipe), f.length(), f.length() + 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             b.setSpan(new ForegroundColorSpan(Units.imperial ? off : on), f.length() + 5, b.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             setText(b);
         }
@@ -1082,11 +1209,32 @@ public final class Main extends Activity {
         protected void onFocusChanged(boolean focused, int direction, android.graphics.Rect previous) {
             super.onFocusChanged(focused, direction, previous);
             if (focused) {
-                ShapeDrawable d = new ShapeDrawable(new RectShape());
-                d.getPaint().setColor(0x40FFFFFF);
-                setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {d, border()}));
+                updateFocusBackground();
+                if (lastMode != SkyLight.TEXT_LIGHT) {
+                    lastMode = SkyLight.TEXT_LIGHT;
+                    lastShadow = 0;
+                    setShadowLayer(0f, 0f, 0f, 0);
+                    render();
+                }
             } else {
+                lastBgColor = 0;
+                focusFill = null;
                 setBackground(null);
+                adaptToSky();
+            }
+        }
+
+        private void updateFocusBackground() {
+            int col = SkyLight.glassFill(skyLuma, true, false);
+            if (col == lastBgColor && focusFill != null) return;
+            lastBgColor = col;
+            if (focusFill == null) {
+                focusFill = new ShapeDrawable(new RectShape());
+                focusFill.getPaint().setColor(col);
+                setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[] {focusFill, border()}));
+            } else {
+                focusFill.getPaint().setColor(col);
+                invalidate();
             }
         }
 
